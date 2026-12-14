@@ -1,31 +1,44 @@
-name: Main
-
-on: push
-
+name: Test and release
+on:
+  push:
+    branches: [main]
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
     steps:
-      - name: checkout
-        uses: actions/checkout@v3
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 0
-      - name: get ver
+          persist-credentials: false
+      - name: Check Bash syntax and share links
         run: |
-          echo "$(cat *.sh | grep is_sh_ver=)" >> $GITHUB_ENV
-          echo "old=$(git tag | tail -n1)" >> $GITHUB_ENV
-      # - name: test
-      #   if: env.is_sh_ver == env.old 
-      #   run: |
-      #     echo not found new version.
-      #     exit 1
-      - name: tar
-        run: tar zcvf code.tar.gz ./*
-      - name: release
-        uses: softprops/action-gh-release@v1
+          for script in *.sh src/*.sh tests/*.sh; do bash -n "$script"; done
+          bash tests/names.sh
+      - name: Validate the default Hysteria2 configuration without starting a service
+        run: |
+          curl -fsSL --retry 2 -o "$RUNNER_TEMP/core.tar.gz" https://github.com/SagerNet/sing-box/releases/download/v1.14.9/sing-box-1.14.9-linux-amd64.tar.gz
+          echo "24cadd90f6907ea0c5786a7dd61a3bfc1aa6b6fd0c4455fcf8737b57f6018f33  $RUNNER_TEMP/core.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/core.tar.gz" --strip-components=1 -C "$RUNNER_TEMP" sing-box-1.14.9-linux-amd64/sing-box
+          bash tests/config.sh "$RUNNER_TEMP/sing-box"
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          files: code.tar.gz
-          tag_name: ${{ env.is_sh_ver }}
+          persist-credentials: false
+      - name: Publish the management scripts once per version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^is_sh_ver=//p' sing-box.sh)
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          if gh release view "$version" >/dev/null 2>&1; then exit 0; fi
+          git archive --format=tar.gz -o code.tar.gz HEAD install.sh sing-box.sh src LICENSE README.md
+          gh release create "$version" code.tar.gz --target "$GITHUB_SHA" \
+            --title "sing-box-geo $version" --notes "分享链接和二维码使用中文国家+地区前缀。安装方法和更新说明见 README。"

@@ -1,56 +1,61 @@
-# 介绍
+# sing-box-geo
 
-最好用的 sing-box 一键安装脚本 & 管理脚本
+分享链接和二维码中的节点名称会自动加上中文 **国家+地区** 前缀，后面保留原来的传输方式和 IP 或域名。
 
-# 特点
+```text
+美国+加利福尼亚州-hysteria2-203.0.113.10
+日本+东京-ws-example.org
+```
 
-- 快速安装
-- 无敌好用
-- 零学习成本
-- 自动化 TLS
-- 简化所有流程
-- 兼容 sing-box 命令
-- 强大的快捷参数
-- 支持所有常用协议
-- 一键添加 VLESS-REALITY (默认)
-- 一键添加 TUIC
-- 一键添加 Trojan
-- 一键添加 Hysteria2
-- 一键添加 AnyTLS
-- 一键添加 Shadowsocks 2022
-- 一键添加 VMess-(TCP/HTTP/QUIC)
-- 一键添加 VMess-(WS/H2/HTTPUpgrade)-TLS
-- 一键添加 VLESS-(WS/H2/HTTPUpgrade)-TLS
-- 一键添加 Trojan-(WS/H2/HTTPUpgrade)-TLS
-- 一键启用 BBR
-- 一键更改伪装网站
-- 一键更改 (端口/UUID/密码/域名/路径/加密方式/SNI/等...)
-- 还有更多...
+## 全新安装
 
-# 设计理念
+在支持 systemd 或 OpenRC 的 Linux 服务器上以 root 身份运行。需要 Bash、wget 和可用的 CA 证书。支持 amd64 和 arm64。默认创建 Hysteria2 配置。
 
-设计理念为：**高效率，超快速，极易用**
+```bash
+bash <(wget -qO- https://raw.githubusercontent.com/Elio668/sing-box-geo/main/install.sh)
+```
 
-脚本基于作者的自身使用需求，以 **多配置同时运行** 为核心设计
+安装和 `sb update.sh` 都从[本仓库的 Releases](https://github.com/Elio668/sing-box-geo/releases) 下载管理脚本。sing-box 内核仍从 [SagerNet/sing-box](https://github.com/SagerNet/sing-box) 获取。
 
-并且专门优化了，添加、更改、查看、删除、这四项常用功能
+## 已安装原版
 
-你只需要一条命令即可完成 添加、更改、查看、删除、等操作
+仅适用于按 233boy/sing-box 标准目录安装的服务器。以下命令会备份管理脚本并切换到本仓库，保留原有配置、证书和内核。请勿为改名运行 `sb reinstall`，该命令会卸载现有配置。
 
-例如，添加一个配置仅需不到 1 秒！瞬间完成添加！其他操作亦是如此！
+```bash
+(
+  set -e
+  cd /etc/sing-box
+  test -f sh/src/core.sh && test -f sh/sing-box.sh || exit 1
+  tmp=$(mktemp -d /etc/sing-box/geo.XXXXXXXX)
+  wget -O "$tmp/code.tar.gz" https://github.com/Elio668/sing-box-geo/releases/latest/download/code.tar.gz
+  mkdir "$tmp/sh"
+  tar -xzf "$tmp/code.tar.gz" -C "$tmp/sh"
+  test -s "$tmp/sh/src/core.sh"
+  chmod +x "$tmp/sh/sing-box.sh"
+  mv sh "$tmp/backup"
+  if ! mv "$tmp/sh" sh; then mv "$tmp/backup" sh; exit 1; fi
+  echo "原脚本已备份到 $tmp/backup"
+)
+```
 
-脚本的参数非常高效率并且超级易用，请掌握参数的使用
+运行 `sb url` 获取新链接，或用 `sb qr` 显示二维码。已导入客户端的旧节点需要重新导入才能看到新名字。分享链接和二维码含有连接凭据，请勿公开。
 
-# 文档
+## 地区识别
 
-安装及使用：https://233boy.com/sing-box/sing-box-script/
+- 生成链接时，脚本通过 HTTPS 向 [ipwho.is](https://ipwhois.io/documentation) 查询服务器公网 IP。只有域名、没有已知 IP 时，按请求的出口 IP 查询。查询不包含节点域名、密码或 UUID。
+- 优先使用省、州或地区，缺失或与国家重名时尝试城市。只能查到国家时显示国家，查询失败时显示 `未知地区`。IP 归属地可能与机房实际位置有差异。
+- 普通链接中的中文和加号使用 URL 编码，VMess 将名称写入 JSON 的 `ps` 字段。客户端导入后可看到中文。
+- 如需跳过本次定位并手动指定名称前缀，可运行 `SB_NODE_PREFIX='日本+东京' sb url`。
 
-# 帮助
+## 来源与许可
 
-使用：`sing-box help`
+本仓库由 Elio668 于 2026-12-14 基于 [233boy/sing-box 的 6082f1b 版本](https://github.com/233boy/sing-box/tree/6082f1bf70ed4550a5fbd5c9fe147ba5228189d5) 修改，沿用 [GPL-3.0](LICENSE)。改动包括节点名称、脚本发布及更新来源、HTTPS 证书验证和缺少 `shuf` 时的兼容性修复。
+
+## 管理命令
+
+运行 `sb help` 查看帮助。更多管理命令可参考[原项目文档](https://233boy.com/sing-box/sing-box-script/)。
 
 ```
-sing-box script v1.0 by 233boy
 Usage: sing-box [options]... [args]...
 
 基本:
@@ -110,6 +115,6 @@ Usage: sing-box [options]... [args]...
    h, help                                         显示此帮助界面
 
 谨慎使用 del, ddel, 此选项会直接删除配置; 无需确认
-反馈问题) https://github.com/233boy/sing-box/issues
+反馈问题) https://github.com/Elio668/sing-box-geo/issues
 文档(doc) https://233boy.com/sing-box/sing-box-script/
 ```

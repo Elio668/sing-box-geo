@@ -101,6 +101,8 @@ if ! type -P shuf &>/dev/null; then
             case $1 in
             -i) IFS=- read min max <<<"$2"; shift 2 ;;
             -n) n=$2; shift 2 ;;
+            -n1) shift ;;
+            *) return 1 ;;
             esac
         done
         echo $(( RANDOM % (max - min + 1) + min ))
@@ -1364,10 +1366,43 @@ get() {
     esac
 }
 
+# Elio668, 2026-12-14. Look up the server IP, never a user-supplied host or URL.
+# A domain-only config may not have resolved the public IP yet. In that case
+# the service uses the source address of this request.
+node_prefix() {
+    local addr=$ip response
+    if [[ -n $SB_NODE_PREFIX ]]; then
+        printf '%s' "$SB_NODE_PREFIX"
+        return
+    fi
+    [[ $addr =~ ^[0-9a-fA-F:.]+$ ]] || addr=
+    response=$(wget -qO- -T 3 -t 1 \
+        "https://ipwho.is/$addr?lang=zh-CN&fields=success,country,region,city") || return 1
+    jq -ers '
+        def place:
+            strings | gsub("[[:cntrl:]]"; "") | sub("^ +"; "") | sub(" +$"; "")
+            | select(length > 0 and length <= 100);
+        select(length == 1) | .[0] | select(.success == true)
+        | (.country | place) as $country
+        | ([.region, .city] | map(place | select(. != $country)) | .[0]) as $area
+        | [$country, $area] | map(select(. != null)) | join("+")
+    ' <<<"$response" 2>/dev/null
+}
+
 # show info
 info() {
     if [[ ! $is_protocol ]]; then
         get info $1
+    fi
+    local prefix encoded_prefix
+    is_url=
+    if [[ $net != direct && ! $is_gen && ! $is_dont_auto_exit ]]; then
+        prefix=$(node_prefix) || prefix=
+        [[ -n $prefix ]] || prefix=未知地区
+        # VMess stores a JSON string. Other formats use a URI fragment.
+        if [[ $is_protocol != vmess ]]; then
+            encoded_prefix=$(jq -nr --arg prefix "$prefix" '$prefix | @uri')
+        fi
     fi
     # is_color=$(shuf -i 41-45 -n1)
     is_color=44
@@ -1378,8 +1413,11 @@ info() {
             is_can_change=(0 1 2 3 5)
             is_info_show=(0 1 2 3 4 6 7 8)
             [[ $is_protocol == 'vmess' ]] && {
-                is_vmess_url=$(jq -c '{v:2,ps:'\"233boy-$net-$host\"',add:'\"$is_addr\"',port:'\"$is_https_port\"',id:'\"$uuid\"',aid:"0",net:'\"$net\"',host:'\"$host\"',path:'\"$path\"',tls:'\"tls\"'}' <<<{})
-                is_url=vmess://$(echo -n $is_vmess_url | base64 -w 0)
+                is_vmess_url=$(jq -cn --arg ps "$prefix-$net-$host" --arg addr "$is_addr" \
+                    --arg port "$is_https_port" --arg id "$uuid" --arg net "$net" \
+                    --arg host "$host" --arg path "$path" \
+                    '{v:2,ps:$ps,add:$addr,port:$port,id:$id,aid:"0",net:$net,host:$host,path:$path,tls:"tls"}')
+                is_url=vmess://$(printf '%s' "$is_vmess_url" | base64 -w 0)
             } || {
                 [[ $is_protocol == "trojan" ]] && {
                     uuid=$password
@@ -1387,7 +1425,7 @@ info() {
                     is_can_change=(0 1 2 3 4)
                     is_info_show=(0 1 2 10 4 6 7 8)
                 }
-                is_url="$is_protocol://$uuid@$host:$is_https_port?encryption=none&security=tls&type=$net&host=$host&path=$path#233boy-$net-$host"
+                is_url="$is_protocol://$uuid@$host:$is_https_port?encryption=none&security=tls&type=$net&host=$host&path=$path#$encoded_prefix-$net-$host"
             }
             [[ $is_caddy ]] && is_can_change+=(11)
             is_info_str=($is_protocol $is_addr $is_https_port $uuid $net $host $path 'tls')
@@ -1407,23 +1445,25 @@ info() {
                 is_insecure=1
                 is_info_show+=(8 9 20)
                 is_info_str+=(tls h3 true)
-                is_quic_add=",tls:\"tls\",alpn:\"h3\"" # cant add allowInsecure
             }
-            is_vmess_url=$(jq -c "{v:2,ps:\"233boy-${net}-$is_addr\",add:\"$is_addr\",port:\"$port\",id:\"$uuid\",aid:\"0\",net:\"$net\",type:\"$is_type\"$is_quic_add}" <<<{})
-            is_url=vmess://$(echo -n $is_vmess_url | base64 -w 0)
+            is_vmess_url=$(jq -cn --arg ps "$prefix-$net-$is_addr" --arg addr "$is_addr" \
+                --arg port "$port" --arg id "$uuid" --arg net "$net" --arg type "$is_type" \
+                '{v:2,ps:$ps,add:$addr,port:$port,id:$id,aid:"0",net:$net,type:$type}
+                 + (if $net == "quic" then {tls:"tls",alpn:"h3"} else {} end)')
+            is_url=vmess://$(printf '%s' "$is_vmess_url" | base64 -w 0)
         fi
         ;;
     ss)
         is_can_change=(0 1 4 6)
         is_info_show=(0 1 2 10 11)
-        is_url="ss://$(echo -n ${ss_method}:${ss_password} | base64 -w 0)@${is_addr}:${port}#233boy-$net-${is_addr}"
+        is_url="ss://$(echo -n ${ss_method}:${ss_password} | base64 -w 0)@${is_addr}:${port}#$encoded_prefix-$net-${is_addr}"
         is_info_str=($is_protocol $is_addr $port $ss_password $ss_method)
         ;;
     trojan)
         is_insecure=1
         is_can_change=(0 1 4)
         is_info_show=(0 1 2 10 4 8 20)
-        is_url="$is_protocol://$password@$is_addr:$port?type=tcp&security=tls&insecure=1&allowInsecure=1#233boy-$net-$is_addr"
+        is_url="$is_protocol://$password@$is_addr:$port?type=tcp&security=tls&insecure=1&allowInsecure=1#$encoded_prefix-$net-$is_addr"
         is_info_str=($is_protocol $is_addr $port $password tcp tls true)
         ;;
     hy*)
@@ -1431,14 +1471,14 @@ info() {
         is_info_show=(0 1 2 10 8 9 20)
         # fix xray core for client use.
         is_sha256=$(openssl x509 -noout -fingerprint -sha256 -in $is_core_dir/bin/tls.cer | sed 's/.*=//;s/://g')
-        is_url="$is_protocol://$password@$is_addr:$port?alpn=h3&insecure=1&allowInsecure=1&pinSHA256=$is_sha256#233boy-$net-$is_addr"
+        is_url="$is_protocol://$password@$is_addr:$port?alpn=h3&insecure=1&allowInsecure=1&pinSHA256=$is_sha256#$encoded_prefix-$net-$is_addr"
         is_info_str=($is_protocol $is_addr $port $password tls h3 "true (设置, 固定证书>证书指纹(SHA-256): $is_sha256)")
         ;;
     tuic)
         is_insecure=1
         is_can_change=(0 1 4 5)
         is_info_show=(0 1 2 3 10 8 9 20 21)
-        is_url="$is_protocol://$uuid:$password@$is_addr:$port?alpn=h3&insecure=1&allowInsecure=1&congestion_control=bbr#233boy-$net-$is_addr"
+        is_url="$is_protocol://$uuid:$password@$is_addr:$port?alpn=h3&insecure=1&allowInsecure=1&congestion_control=bbr#$encoded_prefix-$net-$is_addr"
         is_info_str=($is_protocol $is_addr $port $uuid $password tls h3 true bbr)
         ;;
     reality)
@@ -1453,19 +1493,19 @@ info() {
             is_info_show=(${is_info_show[@]/15/})
         }
         is_info_str=($is_protocol $is_addr $port $uuid $is_flow $is_net_type reality $is_servername chrome $is_public_key)
-        is_url="$is_protocol://$uuid@$is_addr:$port?encryption=none&security=reality&flow=$is_flow&type=$is_net_type&sni=$is_servername&pbk=$is_public_key&fp=chrome#233boy-$net-$is_addr"
+        is_url="$is_protocol://$uuid@$is_addr:$port?encryption=none&security=reality&flow=$is_flow&type=$is_net_type&sni=$is_servername&pbk=$is_public_key&fp=chrome#$encoded_prefix-$net-$is_addr"
         ;;
     anytls)
         is_can_change=(0 1 4)
         if [[ $is_anytls_domain ]]; then
             is_info_show=(0 1 2 10 8)
             is_info_str=($is_protocol $is_anytls_domain $port $password tls)
-            is_url="anytls://$password@$is_anytls_domain:$port#233boy-$net-$is_anytls_domain"
+            is_url="anytls://$password@$is_anytls_domain:$port#$encoded_prefix-$net-$is_anytls_domain"
         else
             is_insecure=1
             is_info_show=(0 1 2 10 8 20)
             is_info_str=($is_protocol $is_addr $port $password tls true)
-            is_url="anytls://$password@$is_addr:$port?insecure=1&allowInsecure=1#233boy-$net-$is_addr"
+            is_url="anytls://$password@$is_addr:$port?insecure=1&allowInsecure=1#$encoded_prefix-$net-$is_addr"
         fi
         ;;
     direct)
@@ -1477,7 +1517,7 @@ info() {
         is_can_change=(0 1 12 4)
         is_info_show=(0 1 2 19 10)
         is_info_str=($is_protocol $is_addr $port $is_socks_user $is_socks_pass)
-        is_url="socks://$(echo -n ${is_socks_user}:${is_socks_pass} | base64 -w 0)@${is_addr}:${port}#233boy-$net-${is_addr}"
+        is_url="socks://$(echo -n ${is_socks_user}:${is_socks_pass} | base64 -w 0)@${is_addr}:${port}#$encoded_prefix-$net-${is_addr}"
         ;;
     esac
     [[ $is_dont_show_info || $is_gen || $is_dont_auto_exit ]] && return # dont show info
